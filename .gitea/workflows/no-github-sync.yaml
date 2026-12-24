@@ -1,0 +1,40 @@
+name: Guard against GitHub-to-Gitea sync
+
+# Gitea is the source of truth. GitHub must not mirror refs back into Gitea.
+# This check fails if a GitHub-to-Gitea sync workflow is reintroduced.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    container:
+      image: git.zedo.dev/intboat/act_runner:latest
+      credentials:
+        username: ${{ secrets.DOCKER_CONTAINER_REGISTRY_USERNAME }}
+        password: ${{ secrets.GITEA_PACKAGE_TOKEN || secrets.ACTIONS_TOKEN }}
+    steps:
+      - uses: https://github.com/actions/checkout@v3
+      - name: Reject GitHub workflows that sync to Gitea
+        run: |
+          set -euo pipefail
+          if [ -e .github/workflows/sync-to-gitea.yml ] || [ -e .github/workflows/sync-to-gitea.yaml ]; then
+            echo "GitHub-to-Gitea sync workflow must not exist." >&2
+            exit 1
+          fi
+          if [ -d .github/workflows ]; then
+            found=0
+            for f in .github/workflows/*; do
+              [ -e "$f" ] || continue
+              if grep -E -q 'git\.zedo\.dev|GITEA_TOKEN|sync-to-gitea|Sync to Gitea' "$f"; then
+                echo "GitHub workflow $f still syncs or authenticates to Gitea." >&2
+                found=1
+              fi
+            done
+            if [ "$found" -ne 0 ]; then
+              exit 1
+            fi
+          fi
+          echo "No GitHub-to-Gitea sync workflow is present."
